@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>気流シミュレータ</title>
+<style>
+  *{box-sizing:border-box}
+  :root{
+    --bg:#eef2f3; --panel:#ffffff; --panel2:#f4f7f8; --ink:#17242e; --soft:#5b6d7a; --line:#d5dee2;
+    --accent:#0f6ea6; --cold:#2f8fd0; --warm:#e07f1f;
+    --shadow:0 1px 3px rgba(20,40,55,.12);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{--bg:#11181d;--panel:#1b242c;--panel2:#232f39;--ink:#e7eef2;--soft:#9db0bc;--line:#33424e;--accent:#4db2e8;--shadow:0 1px 3px rgba(0,0,0,.4)}
+  }
+  html,body{margin:0;padding:0}
+  body{background:var(--bg);color:var(--ink);font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif;font-size:15px;line-height:1.55}
+  .wrap{max-width:1060px;margin:0 auto;padding:14px 14px 30px}
+  header{margin:2px 0 12px}
+  header h1{font-size:22px;margin:0 0 4px;letter-spacing:.02em}
+  header p{margin:0;color:var(--soft);font-size:13.5px;max-width:44em}
+  .layout{display:grid;grid-template-columns:minmax(0,1fr) 272px;gap:14px;align-items:start}
+  @media(max-width:860px){.layout{grid-template-columns:1fr}}
+  .stage{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:10px}
+  .canvas-box{position:relative;border-radius:8px;overflow:hidden;background:#dcebf2}
+  @media (prefers-color-scheme:dark){.canvas-box{background:#1a2b38}}
+  canvas#sim{display:block;width:100%;height:auto;touch-action:none;cursor:grab}
+  canvas#sim:active{cursor:grabbing}
+  .hud{position:absolute;top:8px;left:8px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:none}
+  .chip{background:rgba(10,22,32,.78);color:#eef5f8;border-radius:999px;padding:3px 10px;font-size:12.5px;font-variant-numeric:tabular-nums}
+  .chip b{font-weight:700}
+  .status{position:absolute;top:8px;right:8px;background:rgba(10,22,32,.78);color:#fff;border-radius:999px;padding:3px 11px;font-size:12.5px;font-weight:700;pointer-events:none}
+  .transport{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-top:10px}
+  button{font:inherit;font-size:13.5px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:7px;padding:6px 12px;cursor:pointer;min-height:38px}
+  button:hover{border-color:var(--soft)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+  @media (prefers-color-scheme:dark){button.primary{color:#0d1a22}}
+  button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+  .hint{margin:9px 2px 0;font-size:12.5px;color:var(--soft)}
+  .panel{display:flex;flex-direction:column;gap:12px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:13px}
+  .card h2{font-size:13px;margin:0 0 9px;letter-spacing:.05em;color:var(--soft)}
+  .toggles{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .toggles button{text-align:center}
+  .toggles button.wide{grid-column:1 / -1}
+  .field{margin:10px 0 2px}
+  .field label{display:flex;justify-content:space-between;font-size:13px;margin-bottom:2px}
+  .field label output{color:var(--soft);font-variant-numeric:tabular-nums}
+  input[type=range]{width:100%;accent-color:var(--accent);min-height:28px}
+  .presets{display:flex;flex-direction:column;gap:6px}
+  .presets button{text-align:left}
+  .seg{display:flex;gap:6px}
+  .seg button{flex:1}
+  .legend{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--soft);margin-top:4px}
+  .grad{flex:1;height:9px;border-radius:99px;background:linear-gradient(90deg,#2f8fd0,#ccd9dd 50%,#e07f1f)}
+  .grad.speed{background:linear-gradient(90deg,#b9cdd4,#0f6ea6)}
+  .howto{font-size:13px;color:var(--soft)}
+  .howto p{margin:0 0 7px}.howto p:last-child{margin:0}
+  .howto b{color:var(--ink)}
+  footer{margin-top:14px;font-size:12.5px;color:var(--soft)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>気流シミュレータ</h1>
+    <p>空気は見えないだけで、水と同じ流体。部屋の断面に煙のような粒（トレーサー）を流して、空気そのものの動きを読むための画面。粒の線が流れの向きと速さ、色が温度を表す。暖かい空気は軽くて上がり、天井を伝って冷えればまた沈む——対流の輪まで含めて、その癖がそのまま見える。</p>
+  </header>
+
+  <div class="layout">
+    <section class="stage" aria-label="シミュレーション画面">
+      <div class="canvas-box">
+        <canvas id="sim" width="960" height="600"></canvas>
+        <div class="hud">
+          <span class="chip">流れの速さ <b id="hudSpeed">—</b></span>
+          <span class="chip">出ていく空気 <b id="hudOut">—</b></span>
+        </div>
+        <div class="status" id="hudState">空気が通っている</div>
+      </div>
+      <div class="transport">
+        <button id="btnPlay" class="primary" type="button">⏸ 一時停止</button>
+        <button id="btnPuff" type="button">煙を出す</button>
+        <button id="btnReset" type="button">リセット</button>
+        <button id="btnArrows" type="button" aria-pressed="false">流れの矢印</button>
+      </div>
+      <p class="hint">部屋の中をドラッグすると、手で扇いだように空気をかき回せる。「煙を出す」は流れの読み取り用の目印をまとめて放つ。負圧を見たいときは、窓を閉めて換気扇だけ入れる——ドアの隙間からの吸い込みが主役になる。</p>
+    </section>
+
+    <aside class="panel">
+      <div class="card">
+        <h2>場面を選ぶ</h2>
+        <div class="presets">
+          <button type="button" data-preset="breeze">窓のそよ風 — 窓からドアへ抜ける</button>
+          <button type="button" data-preset="cool">夏の冷房 — 冷たい空気は下に広がる</button>
+          <button type="button" data-preset="heat">冬の暖房 — 暖気を扇風機で回す</button>
+          <button type="button" data-preset="neg">換気扇の負圧 — 窓を閉めてドアから吸う</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>部屋の装置</h2>
+        <div class="toggles">
+          <button type="button" id="tgWindow" class="on">窓：開</button>
+          <button type="button" id="tgVent">換気扇：切</button>
+          <button type="button" id="tgFan">扇風機：切</button>
+          <button type="button" id="tgHeater">ヒーター：切</button>
+          <button type="button" id="tgAC" class="wide">エアコン：切（押すと 冷房→暖房→切）</button>
+        </div>
+        <div class="field">
+          <label>外の風の強さ <output id="oWind">そよ風</output></label>
+          <input type="range" id="rWind" min="0" max="100" value="45" />
+        </div>
+        <div class="field">
+          <label>風量（扇風機・エアコン） <output id="oPower">ふつう</output></label>
+          <input type="range" id="rPower" min="0" max="100" value="60" />
+        </div>
+        <div class="field">
+          <label>外の空気 <output id="oOutTemp">ふつう</output></label>
+          <input type="range" id="rOutTemp" min="-50" max="50" value="0" />
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>表示</h2>
+        <div class="seg" role="group" aria-label="色の意味">
+          <button type="button" id="segTemp" class="on">色＝温度</button>
+          <button type="button" id="segSpeed">色＝速さ</button>
+        </div>
+        <div class="legend" id="legendTemp"><span>冷たい</span><span class="grad"></span><span>暖かい</span></div>
+        <div class="legend" id="legendSpeed" hidden><span>遅い</span><span class="grad speed"></span><span>速い</span></div>
+        <div class="field">
+          <label>粒の数 <output id="oCount">約 700粒</output></label>
+          <input type="range" id="rCount" min="300" max="1100" step="50" value="700" />
+        </div>
+      </div>
+
+      <div class="card howto">
+        <h2>読み方</h2>
+        <p><b>通り道を見る:</b> 窓を開けると空気は帯になって入り、ドアの隙間と換気扇へ抜ける。帯が届かない隅は、粒がその場でゆっくり回るだけ——そこが空気の淀み。</p>
+        <p><b>対流の輪:</b> ヒーターや暖房で暖まった空気は上がるだけでは終わらない。天井を伝って反対側へ進み、天井に熱を奪われて冷えると重くなって沈み、床の上を熱源まで戻ってくる——この輪が対流。冷房は逆向きで、冷えた空気が床を広がり、室温に戻りながら反対側で上がる。扇風機はこの輪を速く回し、層を崩して部屋全体に混ぜる。</p>
+        <p><b>負圧を見る:</b> 窓を閉めて換気扇だけ回すと、部屋は負圧になる。出ていく分を補おうと、ドアの隙間から廊下の空気が細く速く吸い込まれ、部屋中の粒が換気扇へ寄っていく。窓を開けると負圧は解けて、入りは窓が主になる。換気扇はエアコンから離して天井に置いてある——隣だと、エアコンの風が部屋を回る前にそのまま吸い出されてしまう。</p>
+        <p><b>煙で確かめる:</b> 「煙を出す」と目印の粒が流れに乗る。どこへ運ばれて、どこに取り残されるかがいちばん分かりやすい。</p>
+      </div>
+    </aside>
+  </div>
+
+  <footer>モデルは単純化している: 窓・ドア・換気扇の出入り、扇風機とエアコンの吹き出し、熱源からの上昇気流、温度による浮き沈み、天井や壁での放熱による冷却、そして部屋全体を回る対流の輪を合成した流れで粒を運んでいる。圧力そのものは計算せず、負圧は「換気扇が吸い出す分、開いている口から空気が入る」という出入りの釣り合いで表す。湿度と3次元の広がりは扱わない。</footer>
+</div>
+
+<script>
+"use strict";
+/* ===== 気流シミュレーション =====
+   空気を流体として読むための、割り切ったモデル。
+   厳密な流体計算はせず、流れの部品を足し合わせる:
+   1) 窓→ドア/換気扇への通り抜けと換気扇の負圧（ドアの隙間からの吸い込み）
+   2) 扇風機・エアコンの吹き出し（ジェット）
+   3) 熱源からの上昇気流            4) 粒ごとの温度による浮き沈み
+   粒（トレーサー）はその流れに乗って動く。色は温度か速さ。          */
+var canvas = document.getElementById("sim");
+var ctx = canvas.getContext("2d");
+var CW = canvas.width, CH = canvas.height;
+var dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+
+/* 部屋の断面 */
+var ROOM = { x: 70, y: 64, w: 820, h: 456 };        // 内側: y 64(天井) .. 520(床)
+var FLOOR = ROOM.y + ROOM.h;
+var WIN = { y0: 112, y1: 252 };                     // 左の壁の窓
+var DOOR = { gapY0: 484, gapY1: FLOOR, x: ROOM.x + ROOM.w, cy: 502 }; // 右のドア隙間
+var VENT = { x: 390, y: ROOM.y + 20 };              // 天井の換気扇（エアコンから離す: 隣だと吹き出しがそのまま吸い出される）
+var AC = { x: 700, y: 118, w: 152, h: 30 };         // 右寄り天井下のエアコン
+var FAN = { x: 252, headY: 428 };                   // 床置き扇風機
+var HEATER = { x: 828, y: 490, w: 42, h: 30 };      // 右下のヒーター
+var OBST = [];                                      // 家具なし（バージョン1は空の部屋）
+
+var state = {
+  playing: true,
+  winOpen: true,
+  ventOn: false,
+  fanOn: false,
+  heaterOn: false,
+  acMode: 0,               // 0=切 1=冷房 2=暖房
+  wind: 0.45,              // 外の風 0..1
+  power: 0.6,              // 風量 0..1
+  outTemp: 0,              // 外の空気の温度 -1..1
+  colorMode: "temp",       // temp | speed
+  arrows: false,
+  target: 700,
+  frame: 0,
+  outCount: 0, outRate: 0, outTimer: 0
+};
+
+var parts = [];            // {x,y,vx,vy,temp,ttl}
+function newParticle(x, y, temp) {
+  return { x: x, y: y, vx: 0, vy: 0, temp: temp || 0, ttl: 0 };
+}
+function spawnPos() {
+  // 入り口寄りに多めに生むと、流れの帯が見える
+  var r = Math.random();
+  // 負圧のときの入り口はドアの隙間: 換気扇に吸い出された分が、ここから吸い込まれる
+  if (state.ventOn && !state.winOpen && r < 0.55) {
+    return [DOOR.x - 6, DOOR.gapY0 + 6 + Math.random() * (DOOR.gapY1 - DOOR.gapY0 - 12), 0];
+  }
+  if (state.winOpen && r < 0.5) {
+    return [ROOM.x + 4, WIN.y0 + 8 + Math.random() * (WIN.y1 - WIN.y0 - 16), state.outTemp];
+  }
+  if (state.acMode !== 0 && r < 0.62) {
+    return [AC.x + 6, AC.y + AC.h + 4, state.acMode === 1 ? -1 : 1];
+  }
+  return [ROOM.x + 14 + Math.random() * (ROOM.w - 28),
+          ROOM.y + 14 + Math.random() * (ROOM.h - 28), 0];
+}
+function fillParticles() {
+  parts = [];
+  for (var i = 0; i < state.target; i++) {
+    var s = spawnPos();
+    var p = newParticle(s[0], s[1], s[2]);
+    p.x = ROOM.x + 14 + Math.random() * (ROOM.w - 28);
+    p.y = ROOM.y + 14 + Math.random() * (ROOM.h - 28);
+    parts.push(p);
+  }
+}
+function adjustCount() {
+  var normal = 0, i;
+  for (i = 0; i < parts.length; i++) if (!parts[i].ttl) normal++;
+  while (normal < state.target) { var s = spawnPos(); parts.push(newParticle(s[0], s[1], s[2])); normal++; }
+  if (normal > state.target) {
+    var remove = normal - state.target;
+    for (i = parts.length - 1; i >= 0 && remove > 0; i--) {
+      if (!parts[i].ttl) { parts.splice(i, 1); remove--; }
+    }
+  }
+}
+function puff(cx, cy) {
+  for (var i = 0; i < 70; i++) {
+    var p = newParticle(cx + (Math.random() - 0.5) * 60, cy + (Math.random() - 0.5) * 44, 0);
+    p.vx = (Math.random() - 0.5) * 0.8;
+    p.vy = (Math.random() - 0.5) * 0.8;
+    p.ttl = 420;
+    parts.push(p);
+  }
+}
+
+/* ===== 流れの場 ===== */
+var F = [0, 0];
+function jet(x, y, ox, oy, dx, dy, len, strength, out) {
+  var rx = x - ox, ry = y - oy;
+  var along = rx * dx + ry * dy;
+  if (along <= 0 || along >= len) return;
+  var lat = Math.abs(-rx * dy + ry * dx);
+  var width = 24 + along * 0.17;
+  if (lat >= width) return;
+  var s = strength * (1 - along / len) * (1 - lat / width * 0.55);
+  out[0] += dx * s; out[1] += dy * s;
+}
+function sink(x, y, sx, sy, radius, strength, out) {
+  var dx = sx - x, dy = sy - y;
+  var d = Math.sqrt(dx * dx + dy * dy);
+  if (d >= radius || d < 1) return;
+  var s = strength * (1 - d / radius);
+  out[0] += dx / d * s; out[1] += dy / d * s;
+}
+function field(x, y, out) {
+  var vx = 0, vy = 0;
+  var w = state.wind * 2.1;
+
+  if (state.winOpen) {
+    // 部屋を横切る大づかみな流れ
+    vx += w * 0.5;
+    var t = (x - ROOM.x) / ROOM.w;
+    vy += w * 0.22 * t * t;                       // 出口（下の隙間）へ寄る
+    // 窓からの吹き出しの帯
+    var wy = (WIN.y0 + WIN.y1) / 2;
+    var dy = Math.abs(y - wy);
+    var reach = 430;
+    if (x - ROOM.x < reach && dy < 95) {
+      vx += w * 1.6 * (1 - dy / 95) * (1 - (x - ROOM.x) / reach);
+      vy += (wy - y) * 0.0012 * w;
+    }
+  }
+  // 出口への引き込みと、換気扇による負圧。
+  // 負圧 = 換気扇が空気を外へ出す分、部屋の圧が下がって、開いている口から空気が吸い込まれる状態。
+  // 窓が開いていれば入りは窓が主で負圧は弱い。窓が閉まれば、残る口はドアの隙間だけになり、
+  // そこから細く速く吸い込み、部屋中の空気が換気扇へ寄っていく。
+  var neg = state.ventOn && !state.winOpen;
+  if (state.winOpen) { Ftmp[0] = 0; Ftmp[1] = 0; sink(x, y, DOOR.x, DOOR.cy, 270, 1.5, Ftmp); vx += Ftmp[0]; vy += Ftmp[1]; }
+  if (state.ventOn) {
+    // 二段の吸い込み: 遠くは部屋全体をゆるく引き寄せ、近くでは急に吸い込む
+    Ftmp[0] = 0; Ftmp[1] = 0; sink(x, y, VENT.x, VENT.y, 980, neg ? 0.9 : 0.6, Ftmp); vx += Ftmp[0]; vy += Ftmp[1];
+    Ftmp[0] = 0; Ftmp[1] = 0; sink(x, y, VENT.x, VENT.y, 320, neg ? 3.1 : 2.4, Ftmp); vx += Ftmp[0]; vy += Ftmp[1];
+    if (neg) {
+      // ドアの隙間からの吸い込みジェット: 床沿いに左へ、細く速く入る
+      Ftmp[0] = 0; Ftmp[1] = 0;
+      jet(x, y, DOOR.x - 4, DOOR.cy, -0.995, -0.1, 560, 3.3, Ftmp);
+      vx += Ftmp[0]; vy += Ftmp[1];
+    }
+  }
+
+  // 扇風機: 首振りするジェット
+  if (state.fanOn) {
+    var ang = -0.62 + Math.sin(state.frame * 0.011) * 0.34;
+    Ftmp[0] = 0; Ftmp[1] = 0;
+    jet(x, y, FAN.x, FAN.headY, Math.cos(ang), Math.sin(ang), 470, 1.1 + state.power * 2.6, Ftmp);
+    vx += Ftmp[0]; vy += Ftmp[1];
+  }
+  // エアコン: 冷房は斜め下へ、暖房は天井沿いに遠くへ
+  if (state.acMode !== 0) {
+    var adx, ady;
+    if (state.acMode === 1) { adx = -0.70; ady = 0.71; } else { adx = -0.95; ady = 0.31; }
+    var al = Math.sqrt(adx * adx + ady * ady); adx /= al; ady /= al;
+    Ftmp[0] = 0; Ftmp[1] = 0;
+    jet(x, y, AC.x + 4, AC.y + AC.h, adx, ady, 540, 1.0 + state.power * 2.4, Ftmp);
+    vx += Ftmp[0]; vy += Ftmp[1];
+  }
+  // ヒーターの上昇気流
+  if (state.heaterOn) {
+    var hx = HEATER.x + HEATER.w / 2;
+    var dx = x - hx;
+    var g = Math.exp(-(dx * dx) / (2 * 62 * 62));
+    if (y < FLOOR - 6) vy -= 1.7 * g;
+    vx += -dx * 0.004 * g;                        // 周りの空気を吸い寄せる
+  }
+  // 対流セル: 熱源・冷源があると、部屋全体に大きな循環の輪ができる。
+  // 暖かい空気は熱源の上で上がり、天井を伝って反対側へ行き、冷えて沈み、床を戻る。
+  // 冷房は逆向き: 冷えた空気が沈み、床を広がり、反対側で（室温に戻りながら）上がる。
+  var roll = 0;
+  if (state.heaterOn) roll += 1.0;
+  if (state.acMode === 2) roll += 0.65;           // 暖房も弱い対流を作る
+  if (state.acMode === 1) roll -= 0.8;            // 冷房は逆向きの輪
+  if (roll !== 0) {
+    var ru = (x - ROOM.x) / ROOM.w, rv = (y - ROOM.y) / ROOM.h;
+    var rsx = Math.sin(Math.PI * ru), rsy = Math.sin(Math.PI * rv);
+    var rcx = Math.cos(Math.PI * ru), rcy = Math.cos(Math.PI * rv);
+    var rk = 1.15 * roll;
+    vx += -rk * rsx * rcy;                        // 天井では熱源から離れる向き、床では戻る向き
+    vy += rk * (ROOM.h / ROOM.w) * rcx * rsy;     // 熱源側（右）で上がり、反対側で沈む
+  }
+  out[0] = vx; out[1] = vy;
+}
+var Ftmp = [0, 0];
+
+/* ===== 更新 ===== */
+function step() {
+  state.frame++;
+  var i, p;
+  for (i = parts.length - 1; i >= 0; i--) {
+    p = parts[i];
+    if (p.ttl > 0) { p.ttl--; if (p.ttl === 0) { parts.splice(i, 1); continue; } }
+
+    field(p.x, p.y, F);
+    var fvx = F[0], fvy = F[1] - p.temp * 0.5;    // 暖かい粒は浮き、冷たい粒は沈む
+
+    // 温度の変化: エアコンの風の中ではその温度に、熱源の近くでは暖かく
+    if (state.acMode !== 0) {
+      var adx = p.x - (AC.x + 4), ady = p.y - (AC.y + AC.h);
+      if (adx * adx + ady * ady < 210 * 210) {
+        var at = state.acMode === 1 ? -1 : 1;
+        p.temp += (at - p.temp) * 0.045;
+      }
+    }
+    if (state.heaterOn) {
+      var hdx = p.x - (HEATER.x + HEATER.w / 2), hdy = p.y - HEATER.y;
+      if (hdx * hdx + hdy * hdy < 85 * 85) p.temp += (1 - p.temp) * 0.06;
+    }
+    // 温度の変化: 天井・壁・床に触れている空気は熱を奪われ（渡し）、室温に戻る。
+    // 天井に着いた暖かい空気が冷えるからこそ、浮力を失って反対側で沈み、対流の輪が閉じる。
+    var relax = 0.0022, tTarget = 0;
+    if (p.y < ROOM.y + 48) { relax = 0.016; tTarget = -0.12; }        // 天井付近: 冷やされて少し重くなる
+    else if (p.y > FLOOR - 42) { relax = 0.007; }                     // 床付近: 室温に戻りやすい
+    if (p.x < ROOM.x + 30 || p.x > ROOM.x + ROOM.w - 30) relax = Math.max(relax, 0.009);
+    p.temp += (tTarget - p.temp) * relax;
+
+    // 空気の粒は流れにすぐ馴染む（慣性は小さい）
+    p.vx += (fvx - p.vx) * 0.09 + (Math.random() - 0.5) * 0.05;
+    p.vy += (fvy - p.vy) * 0.09 + (Math.random() - 0.5) * 0.05;
+    var sp = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+    if (sp > 6.5) { p.vx *= 6.5 / sp; p.vy *= 6.5 / sp; }
+    p.x += p.vx; p.y += p.vy;
+
+    // 出口から出たら入り口で生まれ直す＝空気の入れ替わり
+    // ドアの隙間は、窓が開いているときだけ出口。換気扇だけのときは負圧の入り口になる
+    var exited = false;
+    if (p.x > DOOR.x - 2 && p.y > DOOR.gapY0 && state.winOpen) exited = true;
+    if (state.ventOn && Math.abs(p.x - VENT.x) < 21 && Math.abs(p.y - VENT.y) < 23) exited = true;
+    if (exited && !p.ttl) {
+      state.outCount++;
+      var s = spawnPos();
+      p.x = s[0]; p.y = s[1]; p.temp = s[2]; p.vx = 0; p.vy = 0;
+      if (s[0] > DOOR.x - 40) { p.vx = -2.4; p.vy = -0.3; }   // 隙間から吸い込まれる初速
+      continue;
+    }
+
+    // 壁・天井・床
+    if (p.x < ROOM.x + 3) { p.x = ROOM.x + 3; p.vx = Math.abs(p.vx) * 0.3; }
+    if (p.x > ROOM.x + ROOM.w - 3) { p.x = ROOM.x + ROOM.w - 3; p.vx = -Math.abs(p.vx) * 0.3; }
+    if (p.y < ROOM.y + 3) { p.y = ROOM.y + 3; p.vy = Math.abs(p.vy) * 0.3; }
+    if (p.y > FLOOR - 3) { p.y = FLOOR - 3; p.vy = -Math.abs(p.vy) * 0.3; p.vx *= 0.96; }
+
+    // 家具: 内側に入ったら一番近い面へ押し出す
+    for (var k = 0; k < OBST.length; k++) {
+      var o = OBST[k];
+      if (p.x > o.x && p.x < o.x + o.w && p.y > o.y && p.y < o.y + o.h) {
+        var dl = p.x - o.x, dr = o.x + o.w - p.x, dt = p.y - o.y, db = o.y + o.h - p.y;
+        var m = Math.min(dl, dr, dt, db);
+        if (m === dt) { p.y = o.y; p.vy = -Math.abs(p.vy) * 0.3; }
+        else if (m === db) { p.y = o.y + o.h; p.vy = Math.abs(p.vy) * 0.3; }
+        else if (m === dl) { p.x = o.x; p.vx = -Math.abs(p.vx) * 0.3; }
+        else { p.x = o.x + o.w; p.vx = Math.abs(p.vx) * 0.3; }
+      }
+    }
+  }
+  // 入れ替わり速度（2秒ごとに平滑化）
+  if (++state.outTimer >= 120) {
+    state.outRate = state.outRate * 0.5 + (state.outCount / 2) * 0.5;
+    state.outCount = 0; state.outTimer = 0;
+  }
+}
+
+/* ===== 色 ===== */
+function mix(a, b, t) { return Math.round(a + (b - a) * t); }
+function particleColor(p) {
+  var r, g, b;
+  if (state.colorMode === "temp") {
+    var t = Math.max(-1, Math.min(1, p.temp));
+    if (t < 0) { var u = -t; r = mix(205, 47, u); g = mix(216, 143, u); b = mix(219, 208, u); }
+    else { r = mix(205, 224, t); g = mix(216, 127, t); b = mix(219, 31, t); }
+  } else {
+    var s = Math.min(1, Math.sqrt(p.vx * p.vx + p.vy * p.vy) / 4.2);
+    r = mix(178, 13, s); g = mix(203, 100, s); b = mix(210, 158, s);
+  }
+  return "rgba(" + r + "," + g + "," + b + ",.8)";
+}
+
+/* ===== 描画 ===== */
+function draw() {
+  ctx.clearRect(0, 0, CW, CH);
+  // 外側
+  ctx.fillStyle = dark ? "#141e26" : "#c8d9e0";
+  ctx.fillRect(0, 0, CW, CH);
+  // 部屋の内側
+  ctx.fillStyle = dark ? "#26343f" : "#eef6f9";
+  ctx.fillRect(ROOM.x, ROOM.y, ROOM.w, ROOM.h);
+  // 窓の外（開いていれば空）
+  if (state.winOpen) {
+    ctx.fillStyle = dark ? "#274b63" : "#bfe0f2";
+    ctx.fillRect(ROOM.x - 46, WIN.y0, 46, WIN.y1 - WIN.y0);
+  }
+
+  drawRoom();
+  drawDevices();
+
+  // 矢印（流れの場そのもの）
+  if (state.arrows) {
+    ctx.strokeStyle = dark ? "rgba(200,225,240,.55)" : "rgba(40,80,105,.5)";
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.lineWidth = 1.4;
+    for (var gx = ROOM.x + 26; gx < ROOM.x + ROOM.w - 10; gx += 46) {
+      for (var gy = ROOM.y + 26; gy < FLOOR - 8; gy += 46) {
+        field(gx, gy, F);
+        var m = Math.sqrt(F[0] * F[0] + F[1] * F[1]);
+        if (m < 0.18) continue;
+        var L = Math.min(17, 5 + m * 5);
+        var ux = F[0] / m, uy = F[1] / m;
+        var ex = gx + ux * L, ey = gy + uy * L;
+        ctx.beginPath(); ctx.moveTo(gx - ux * 3, gy - uy * 3); ctx.lineTo(ex, ey); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex - ux * 5 - uy * 3, ey - uy * 5 + ux * 3);
+        ctx.lineTo(ex - ux * 5 + uy * 3, ey - uy * 5 - ux * 3);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+  }
+
+  // 粒: 速度方向の短い線で流れを見せる
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i];
+    ctx.strokeStyle = particleColor(p);
+    ctx.beginPath();
+    ctx.moveTo(p.x - p.vx * 3.4, p.y - p.vy * 3.4);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  }
+  ctx.lineCap = "butt";
+}
+function drawRoom() {
+  var wall = dark ? "#5a7182" : "#7d97a6";
+  ctx.strokeStyle = wall;
+  ctx.lineWidth = 5;
+  ctx.strokeRect(ROOM.x, ROOM.y, ROOM.w, ROOM.h);
+  // 床
+  ctx.fillStyle = dark ? "#4a3b2c" : "#d3b48f";
+  ctx.fillRect(ROOM.x, FLOOR, ROOM.w, 10);
+  ctx.fillStyle = dark ? "#202a31" : "#a9bfc9";
+  ctx.fillRect(0, FLOOR + 10, CW, CH - FLOOR - 10);
+
+  // 窓
+  ctx.strokeStyle = wall; ctx.lineWidth = 4;
+  ctx.strokeRect(ROOM.x - 4, WIN.y0, 8, WIN.y1 - WIN.y0);
+  ctx.beginPath();
+  ctx.moveTo(ROOM.x - 4, (WIN.y0 + WIN.y1) / 2); ctx.lineTo(ROOM.x + 4, (WIN.y0 + WIN.y1) / 2);
+  ctx.stroke();
+  if (!state.winOpen) {
+    ctx.fillStyle = dark ? "rgba(120,160,190,.35)" : "rgba(150,190,215,.4)";
+    ctx.fillRect(ROOM.x - 3, WIN.y0 + 2, 6, WIN.y1 - WIN.y0 - 4);
+  }
+  label("窓", ROOM.x + 12, WIN.y0 + 16);
+
+  // ドア（少し開けて隙間）
+  ctx.fillStyle = dark ? "#6b5136" : "#a97e50";
+  ctx.fillRect(ROOM.x + ROOM.w - 8, 190, 8, DOOR.gapY0 - 190);
+  ctx.fillStyle = dark ? "rgba(255,220,150,.25)" : "rgba(255,214,120,.45)";
+  ctx.fillRect(ROOM.x + ROOM.w - 6, DOOR.gapY0, 6, DOOR.gapY1 - DOOR.gapY0);
+  label("ドアの隙間", ROOM.x + ROOM.w - 12, 428, "right");
+  // 負圧のときは、隙間から吸い込まれる向きに矢印が流れる
+  if (state.ventOn && !state.winOpen) {
+    ctx.strokeStyle = dark ? "rgba(140,210,250,.95)" : "rgba(15,110,166,.9)";
+    ctx.lineWidth = 2.2;
+    var off = (state.frame * 1.8) % 20;
+    for (var ai = 0; ai < 3; ai++) {
+      var ax = DOOR.x - 12 - ai * 20 - off;
+      ctx.beginPath();
+      ctx.moveTo(ax + 9, DOOR.cy); ctx.lineTo(ax, DOOR.cy);
+      ctx.moveTo(ax + 4, DOOR.cy - 4); ctx.lineTo(ax, DOOR.cy); ctx.lineTo(ax + 4, DOOR.cy + 4);
+      ctx.stroke();
+    }
+    label("吸い込み", DOOR.x - 12, DOOR.gapY0 - 10, "right");
+  }
+
+  // 家具
+  for (var i = 0; i < OBST.length; i++) {
+    var o = OBST[i];
+    ctx.fillStyle = dark ? "#54626c" : "#b6c6cd";
+    ctx.fillRect(o.x, o.y, o.w, o.h);
+    ctx.strokeStyle = dark ? "#6d808c" : "#93a9b3";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(o.x, o.y, o.w, o.h);
+    label(o.name, o.x + o.w / 2, o.y + o.h + 16, "center");
+  }
+}
+function drawDevices() {
+  // 換気扇
+  ctx.save();
+  ctx.translate(VENT.x, VENT.y);
+  ctx.strokeStyle = dark ? "#8fa6b3" : "#5f7d8c";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI * 2); ctx.stroke();
+  var rot = state.ventOn ? state.frame * 0.35 : 0.6;
+  for (var i = 0; i < 3; i++) {
+    var a = rot + i * Math.PI * 2 / 3;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(Math.cos(a + 0.7) * 8, Math.sin(a + 0.7) * 8, Math.cos(a) * 12, Math.sin(a) * 12);
+    ctx.stroke();
+  }
+  ctx.restore();
+  label("換気扇", VENT.x, VENT.y + 36, "center");
+
+  // エアコン
+  ctx.fillStyle = dark ? "#77879a" : "#c3d2da";
+  roundRect(AC.x, AC.y, AC.w, AC.h, 6); ctx.fill();
+  ctx.strokeStyle = dark ? "#93a7b4" : "#7d97a6"; ctx.lineWidth = 2;
+  roundRect(AC.x, AC.y, AC.w, AC.h, 6); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(AC.x + 10, AC.y + AC.h - 8); ctx.lineTo(AC.x + AC.w - 10, AC.y + AC.h - 8);
+  ctx.stroke();
+  if (state.acMode !== 0) {
+    ctx.fillStyle = state.acMode === 1 ? "#57b6ef" : "#f59b3c";
+    ctx.beginPath(); ctx.arc(AC.x + AC.w - 14, AC.y + 10, 3.5, 0, Math.PI * 2); ctx.fill();
+  }
+  label("エアコン", AC.x + AC.w, AC.y - 8, "right");
+
+  // 扇風機
+  var fx = FAN.x, fy = FAN.headY;
+  ctx.strokeStyle = dark ? "#8fa6b3" : "#5f7d8c"; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(fx, fy + 18); ctx.lineTo(fx, FLOOR); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(fx - 20, FLOOR); ctx.lineTo(fx + 20, FLOOR); ctx.stroke();
+  var hang = state.fanOn ? -0.62 + Math.sin(state.frame * 0.011) * 0.34 : -0.5;
+  ctx.save();
+  ctx.translate(fx, fy); ctx.rotate(hang + Math.PI / 2);
+  ctx.strokeStyle = dark ? "#a9bfca" : "#47626f"; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(0, 0, 24, 0, Math.PI * 2); ctx.stroke();
+  if (state.fanOn) {
+    var brot = state.frame * (0.5 + state.power * 0.9);
+    ctx.lineWidth = 3;
+    for (var b = 0; b < 3; b++) {
+      var ba = brot + b * Math.PI * 2 / 3;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(ba) * 19, Math.sin(ba) * 19); ctx.stroke();
+    }
+  } else {
+    ctx.lineWidth = 2;
+    for (var b2 = 0; b2 < 3; b2++) {
+      var ba2 = 0.6 + b2 * Math.PI * 2 / 3;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(ba2) * 19, Math.sin(ba2) * 19); ctx.stroke();
+    }
+  }
+  ctx.restore();
+  label("扇風機", fx, FLOOR + 26, "center");
+
+  // ヒーター
+  ctx.fillStyle = dark ? "#5d4a38" : "#8a6a4a";
+  roundRect(HEATER.x, HEATER.y, HEATER.w, HEATER.h, 5); ctx.fill();
+  if (state.heaterOn) {
+    ctx.fillStyle = "rgba(245,140,40,.85)";
+    roundRect(HEATER.x + 6, HEATER.y + 7, HEATER.w - 12, 6, 3); ctx.fill();
+    roundRect(HEATER.x + 6, HEATER.y + 17, HEATER.w - 12, 6, 3); ctx.fill();
+  }
+  label("ヒーター", HEATER.x + HEATER.w / 2, FLOOR + 26, "center");
+}
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+function label(text, x, y, align) {
+  ctx.fillStyle = dark ? "rgba(210,228,238,.66)" : "rgba(35,58,72,.62)";
+  ctx.font = "12.5px sans-serif";
+  ctx.textAlign = align || "left";
+  ctx.fillText(text, x, y);
+  ctx.textAlign = "left";
+}
+
+/* ===== HUD ===== */
+var hudSpeed = document.getElementById("hudSpeed");
+var hudOut = document.getElementById("hudOut");
+var hudState = document.getElementById("hudState");
+function updateHud() {
+  var sum = 0, n = 0, i;
+  for (i = 0; i < parts.length; i++) {
+    sum += Math.sqrt(parts[i].vx * parts[i].vx + parts[i].vy * parts[i].vy); n++;
+  }
+  var avg = n ? sum / n : 0;
+  hudSpeed.textContent = "約 " + (avg * 0.55).toFixed(1) + " m/s";
+  var perMin = state.outRate * 60;
+  hudOut.textContent = perMin >= 1 ? "毎分 約" + Math.round(perMin) + "粒" : "ほぼなし";
+  if (state.ventOn && !state.winOpen) hudState.textContent = "負圧中 — ドアの隙間から吸い込んでいる";
+  else if (state.outRate > 2.2) hudState.textContent = "空気がよく入れ替わっている";
+  else if (state.outRate > 0.7) hudState.textContent = "空気が通っている";
+  else if (state.fanOn || state.acMode !== 0) hudState.textContent = "部屋の中で空気が回っている";
+  else hudState.textContent = "空気が滞留している";
+}
+
+/* ===== ループ ===== */
+function loop() {
+  if (state.playing) step();
+  draw();
+  if ((state.frame & 15) === 0 || !state.playing) updateHud();
+  requestAnimationFrame(loop);
+}
+
+/* ===== 操作 ===== */
+var $ = function (id) { return document.getElementById(id); };
+$("btnPlay").addEventListener("click", function () {
+  state.playing = !state.playing;
+  this.textContent = state.playing ? "⏸ 一時停止" : "▶ 再生";
+  this.classList.toggle("primary", state.playing);
+});
+$("btnPuff").addEventListener("click", function () {
+  puff(ROOM.x + 170, 300);
+  if (!state.playing) $("btnPlay").click();
+});
+$("btnReset").addEventListener("click", function () { fillParticles(); updateHud(); });
+$("btnArrows").addEventListener("click", function () {
+  state.arrows = !state.arrows;
+  this.classList.toggle("on", state.arrows);
+  this.setAttribute("aria-pressed", state.arrows ? "true" : "false");
+});
+
+function setToggle(btn, on, labelOn, labelOff) {
+  btn.classList.toggle("on", on);
+  btn.textContent = on ? labelOn : labelOff;
+}
+$("tgWindow").addEventListener("click", function () {
+  state.winOpen = !state.winOpen;
+  setToggle(this, state.winOpen, "窓：開", "窓：閉");
+});
+$("tgVent").addEventListener("click", function () {
+  state.ventOn = !state.ventOn;
+  setToggle(this, state.ventOn, "換気扇：入", "換気扇：切");
+});
+$("tgFan").addEventListener("click", function () {
+  state.fanOn = !state.fanOn;
+  setToggle(this, state.fanOn, "扇風機：入", "扇風機：切");
+});
+$("tgHeater").addEventListener("click", function () {
+  state.heaterOn = !state.heaterOn;
+  setToggle(this, state.heaterOn, "ヒーター：入", "ヒーター：切");
+});
+var acNames = ["エアコン：切（押すと 冷房→暖房→切）", "エアコン：冷房", "エアコン：暖房"];
+$("tgAC").addEventListener("click", function () {
+  state.acMode = (state.acMode + 1) % 3;
+  this.classList.toggle("on", state.acMode !== 0);
+  this.textContent = acNames[state.acMode];
+});
+function syncDeviceUI() {
+  setToggle($("tgWindow"), state.winOpen, "窓：開", "窓：閉");
+  setToggle($("tgVent"), state.ventOn, "換気扇：入", "換気扇：切");
+  setToggle($("tgFan"), state.fanOn, "扇風機：入", "扇風機：切");
+  setToggle($("tgHeater"), state.heaterOn, "ヒーター：入", "ヒーター：切");
+  $("tgAC").classList.toggle("on", state.acMode !== 0);
+  $("tgAC").textContent = acNames[state.acMode];
+}
+
+var windWords = ["ほぼ無風", "そよ風", "そよ風", "心地よい風", "強い風", "強風"];
+$("rWind").addEventListener("input", function () {
+  state.wind = this.value / 100;
+  $("oWind").textContent = windWords[Math.min(5, Math.floor(this.value / 18))];
+});
+var powerWords = ["弱", "やや弱", "ふつう", "やや強", "強"];
+$("rPower").addEventListener("input", function () {
+  state.power = this.value / 100;
+  $("oPower").textContent = powerWords[Math.min(4, Math.floor(this.value / 21))];
+});
+$("rOutTemp").addEventListener("input", function () {
+  state.outTemp = this.value / 50;
+  $("oOutTemp").textContent = this.value < -18 ? "冷たい" : (this.value > 18 ? "暖かい" : "ふつう");
+});
+$("rCount").addEventListener("input", function () {
+  state.target = +this.value;
+  $("oCount").textContent = "約 " + this.value + "粒";
+  adjustCount();
+});
+
+$("segTemp").addEventListener("click", function () { setColorMode("temp"); });
+$("segSpeed").addEventListener("click", function () { setColorMode("speed"); });
+function setColorMode(mode) {
+  state.colorMode = mode;
+  $("segTemp").classList.toggle("on", mode === "temp");
+  $("segSpeed").classList.toggle("on", mode === "speed");
+  $("legendTemp").hidden = mode !== "temp";
+  $("legendSpeed").hidden = mode !== "speed";
+}
+
+/* 場面プリセット */
+var presets = {
+  breeze: { winOpen: true, ventOn: false, fanOn: false, heaterOn: false, acMode: 0, wind: 45, power: 60, outTemp: 0 },
+  cool:   { winOpen: false, ventOn: false, fanOn: true, heaterOn: false, acMode: 1, wind: 45, power: 65, outTemp: 20 },
+  heat:   { winOpen: false, ventOn: false, fanOn: true, heaterOn: true, acMode: 2, wind: 45, power: 45, outTemp: -30 },
+  neg:    { winOpen: false, ventOn: true, fanOn: false, heaterOn: false, acMode: 0, wind: 45, power: 60, outTemp: 0 }
+};
+document.querySelectorAll("[data-preset]").forEach(function (b) {
+  b.addEventListener("click", function () {
+    var pr = presets[b.getAttribute("data-preset")];
+    if (!pr) return;
+    state.winOpen = pr.winOpen; state.ventOn = pr.ventOn; state.fanOn = pr.fanOn;
+    state.heaterOn = pr.heaterOn; state.acMode = pr.acMode;
+    state.wind = pr.wind / 100; state.power = pr.power / 100; state.outTemp = pr.outTemp / 50;
+    $("rWind").value = pr.wind; $("rPower").value = pr.power; $("rOutTemp").value = pr.outTemp;
+    $("oWind").textContent = windWords[Math.min(5, Math.floor(pr.wind / 18))];
+    $("oPower").textContent = powerWords[Math.min(4, Math.floor(pr.power / 21))];
+    $("oOutTemp").textContent = pr.outTemp < -18 ? "冷たい" : (pr.outTemp > 18 ? "暖かい" : "ふつう");
+    syncDeviceUI();
+    if (!state.playing) $("btnPlay").click();
+  });
+});
+
+/* ドラッグで扇ぐ */
+var drag = null;
+function toCanvas(e) {
+  var r = canvas.getBoundingClientRect();
+  return [(e.clientX - r.left) / r.width * CW, (e.clientY - r.top) / r.height * CH];
+}
+canvas.addEventListener("pointerdown", function (e) {
+  e.preventDefault();
+  canvas.setPointerCapture(e.pointerId);
+  var pt = toCanvas(e);
+  drag = { x: pt[0], y: pt[1] };
+});
+canvas.addEventListener("pointermove", function (e) {
+  if (!drag) return;
+  var pt = toCanvas(e);
+  var vx = pt[0] - drag.x, vy = pt[1] - drag.y;
+  drag.x = pt[0]; drag.y = pt[1];
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i];
+    var dx = p.x - pt[0], dy = p.y - pt[1];
+    var d2 = dx * dx + dy * dy;
+    if (d2 < 100 * 100) {
+      var f = 1 - Math.sqrt(d2) / 100;
+      p.vx += vx * 0.5 * f + (-dy) * 0.010 * f;
+      p.vy += vy * 0.5 * f + (dx) * 0.010 * f;
+    }
+  }
+});
+function endDrag() { drag = null; }
+canvas.addEventListener("pointerup", endDrag);
+canvas.addEventListener("pointercancel", endDrag);
+document.addEventListener("keydown", function (e) {
+  if (e.code === "Space" && e.target === document.body) { e.preventDefault(); $("btnPlay").click(); }
+});
+
+/* 起動: 窓からの通り抜けが見える状態から始める */
+fillParticles();
+syncDeviceUI();
+updateHud();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

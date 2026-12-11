@@ -50,6 +50,24 @@ margin-top: 2rem;
 font-size: 0.85rem;
 color: #8a7f6d;
 }
+
+.controls { margin: 0 0 1rem; display: flex; gap: 0.5rem; }
+.controls button {
+font: inherit; font-size: 0.85rem; cursor: pointer;
+background: #faf7f2; color: #2b2b2b;
+border: 1px solid #e5ddd2; border-radius: 6px; padding: 0.3rem 0.8rem;
+}
+details.thread-group { border-bottom: 1px solid #e5ddd2; }
+details.thread-group summary {
+cursor: pointer; padding: 0.9rem 0; list-style: none;
+}
+details.thread-group summary::-webkit-details-marker { display: none; }
+details.thread-group summary::before { content: "▸ "; color: #b3541e; }
+details.thread-group[open] summary::before { content: "▾ "; }
+.thread-title { font-weight: bold; }
+.thread-meta { font-size: 0.85rem; color: #8a7f6d; margin-left: 0.5rem; }
+details.thread-group ul.log { margin-left: 1.2rem; }
+details.thread-group ul.log li { padding: 0.6rem 0; }
 </style>
 </head>
 <body>
@@ -205,5 +223,76 @@ color: #8a7f6d;
 最終更新：2026-12-11 ／ <a href="../">コンテンツ一覧へ戻る</a>
 </footer>
 </main>
+
+<script>
+(function () {
+  var ul = document.querySelector('ul.log');
+  if (!ul) return;
+  var items = Array.prototype.slice.call(ul.children);
+  var groups = [];
+  var byId = {};
+  items.forEach(function (li) {
+    var a = li.querySelector('a[href*="/thread/"]');
+    var m = a && a.getAttribute('href').match(/\/thread\/(\d+)\//);
+    var id = m ? m[1] : 'other';
+    if (!byId[id]) {
+      var meta = li.querySelector('.meta');
+      var metaText = meta ? meta.textContent : '';
+      var board = metaText.split('／')[1] ? metaText.split('／')[1].trim() : '';
+      var date = metaText.split('／')[0].trim();
+      byId[id] = {
+        id: id,
+        title: a ? a.textContent.replace(/ #\d+$/, '') : 'その他',
+        board: board,
+        latest: date,
+        items: []
+      };
+      groups.push(byId[id]);
+    }
+    byId[id].items.push(li);
+  });
+
+  var controls = document.createElement('div');
+  controls.className = 'controls';
+  var openAll = document.createElement('button');
+  openAll.textContent = '全て開く';
+  var closeAll = document.createElement('button');
+  closeAll.textContent = '全て閉じる';
+  controls.appendChild(openAll);
+  controls.appendChild(closeAll);
+
+  var container = document.createElement('div');
+  groups.forEach(function (g, i) {
+    var details = document.createElement('details');
+    details.className = 'thread-group';
+    if (i === 0) details.open = true;
+    var summary = document.createElement('summary');
+    var title = document.createElement('span');
+    title.className = 'thread-title';
+    title.textContent = g.title;
+    var meta = document.createElement('span');
+    meta.className = 'thread-meta';
+    meta.textContent = g.items.length + '件 ／ ' + g.board + ' ／ 最新 ' + g.latest;
+    summary.appendChild(title);
+    summary.appendChild(meta);
+    details.appendChild(summary);
+    var inner = document.createElement('ul');
+    inner.className = 'log';
+    g.items.forEach(function (li) { inner.appendChild(li); });
+    details.appendChild(inner);
+    container.appendChild(details);
+  });
+
+  openAll.addEventListener('click', function () {
+    container.querySelectorAll('details').forEach(function (d) { d.open = true; });
+  });
+  closeAll.addEventListener('click', function () {
+    container.querySelectorAll('details').forEach(function (d) { d.open = false; });
+  });
+
+  ul.parentNode.insertBefore(controls, ul);
+  ul.parentNode.replaceChild(container, ul);
+})();
+</script>
 </body>
 </html>
